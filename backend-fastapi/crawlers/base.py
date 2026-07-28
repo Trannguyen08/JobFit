@@ -52,6 +52,8 @@ class BaseCrawler(ABC):
 
     def _level_to_query(self, level: str) -> str:
         """Map internal level names to common search terms."""
+        if not level or level == "all":
+            return ""
         mapping = {
             "intern": "intern thực tập sinh",
             "fresher": "fresher junior mới ra trường",

@@ -64,7 +64,7 @@ export default function ResultsPage() {
   const fetchDetails = useCallback(async () => {
     if (!sessionId) return;
     try {
-      const { data: details } = await sessionApi.get(sessionId);
+      const { data: details } = await sessionApi.statusDetail(sessionId);
       setSessionDetail(details);
 
       if (details.status === "completed" || details.status === "failed") {
@@ -75,23 +75,30 @@ export default function ResultsPage() {
         }
         // Load actual results
         const { data: results } = await sessionApi.results(sessionId);
-        if (Array.isArray(results)) {
-          setPostings(results);
-        } else if (results && typeof results === "object" && "results" in results && Array.isArray((results as any).results)) {
-          setPostings((results as any).results);
-        } else {
-          setPostings([]);
-        }
+        const postingsData = Array.isArray(results)
+          ? results
+          : results && typeof results === "object" && "results" in results && Array.isArray((results as any).results)
+          ? (results as any).results
+          : [];
+        // Inject cv_profile from session into each posting for FeedbackModal
+        const enriched = postingsData.map((p: JobPosting) => ({
+          ...p,
+          cv_profile: details.cv_profile ?? undefined,
+        }));
+        setPostings(enriched);
       } else {
-        // Still processing — we fetch partial results if any
+        // Still processing — fetch partial results if any
         const { data: results } = await sessionApi.results(sessionId);
-        if (Array.isArray(results)) {
-          setPostings(results);
-        } else if (results && typeof results === "object" && "results" in results && Array.isArray((results as any).results)) {
-          setPostings((results as any).results);
-        } else {
-          setPostings([]);
-        }
+        const postingsData = Array.isArray(results)
+          ? results
+          : results && typeof results === "object" && "results" in results && Array.isArray((results as any).results)
+          ? (results as any).results
+          : [];
+        const enriched = postingsData.map((p: JobPosting) => ({
+          ...p,
+          cv_profile: details.cv_profile ?? undefined,
+        }));
+        setPostings(enriched);
       }
     } catch (err: any) {
       console.error("Failed to fetch session detail:", err);
@@ -223,10 +230,16 @@ export default function ResultsPage() {
             </div>
           )}
 
-          {/* Crawl Progress Panel */}
+
+          {/* Crawl Progress Panel — shown during processing AND briefly after completion */}
           {sessionDetail && (sessionDetail.status === "processing" || sessionDetail.status === "pending") && (
-            <CrawlProgress logs={sessionDetail.crawl_logs || []} status={sessionDetail.status} />
+            <CrawlProgress
+              logs={sessionDetail.crawl_logs || []}
+              status={sessionDetail.status}
+              pipelineStatus={sessionDetail.pipeline_status}
+            />
           )}
+
 
           {/* Core Dashboard Grid */}
           <div className="grid grid-cols-1 lg:grid-cols-4 gap-6 items-start">
@@ -297,6 +310,7 @@ export default function ResultsPage() {
       {selectedPosting && (
         <FeedbackModal
           posting={selectedPosting}
+          cvProfile={sessionDetail?.cv_profile}
           onClose={() => setSelectedPosting(null)}
         />
       )}

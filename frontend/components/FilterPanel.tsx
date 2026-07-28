@@ -106,6 +106,17 @@ export default function FilterPanel({ filter, onChange, availableSources }: Prop
             LEVEL CÔNG VIỆC
           </h4>
           <div className="flex flex-wrap gap-1.5">
+            <button
+              onClick={() => onChange({ ...filter, levels: [] })}
+              className="text-xs px-2.5 py-1 rounded-lg border transition-all"
+              style={{
+                background: filter.levels.length === 0 ? "rgba(245, 158, 11, 0.15)" : "transparent",
+                borderColor: filter.levels.length === 0 ? "rgba(245, 158, 11, 0.5)" : "var(--border)",
+                color: filter.levels.length === 0 ? "#fcd34d" : "var(--text-muted)",
+              }}
+            >
+              Tất cả
+            </button>
             {(Object.keys(LEVEL_LABELS) as Level[]).map((level) => {
               const isActive = filter.levels.includes(level);
               return (

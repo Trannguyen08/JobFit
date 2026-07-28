@@ -38,10 +38,11 @@ class JobPostingSerializer(serializers.ModelSerializer):
 
 class CrawlLogSerializer(serializers.ModelSerializer):
     source_name = serializers.CharField(source="source.name", read_only=True)
+    source_adapter = serializers.CharField(source="source.adapter_type", read_only=True)
 
     class Meta:
         model = CrawlLog
-        fields = ["id", "source_name", "status", "jobs_found", "error_message", "run_at"]
+        fields = ["id", "source_name", "source_adapter", "status", "jobs_found", "error_message", "run_at"]
 
 
 class SessionSerializer(serializers.ModelSerializer):

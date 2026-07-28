@@ -1,6 +1,6 @@
 """
-JD Parser — normalizes raw job text into standard JSON schema via Claude API.
-Falls back to mock response if ANTHROPIC_API_KEY is not set.
+JD Parser — normalizes raw job text into standard JSON schema via Google Gemini.
+Falls back to mock response if `GEMINI_API_KEY` is not set or parsing fails.
 """
 import json
 from config import get_settings
@@ -10,7 +10,7 @@ settings = get_settings()
 
 JD_PARSE_PROMPT = """Bạn là chuyên gia phân tích tin tuyển dụng. Hãy trích xuất thông tin từ tin tuyển dụng sau và trả về JSON theo schema này (không thêm text ngoài JSON):
 
-{
+{{
   "source_platform": "string — tên platform (TopCV/ITviec/CareerViet/VietnamWorks/...)",
   "source_url": "string",
   "company_name": "string",
@@ -25,7 +25,7 @@ JD_PARSE_PROMPT = """Bạn là chuyên gia phân tích tin tuyển dụng. Hãy 
   "location": "string | null",
   "benefits": ["string — phúc lợi"],
   "tech_stack": ["string — công nghệ chính được nhắc đến"]
-}
+}}
 
 Tin tuyển dụng:
 Source Platform: {platform}
@@ -39,7 +39,7 @@ Content:
 
 
 async def parse_jd(raw_job: RawJob) -> dict:
-    """Parse a RawJob into structured JD JSON via Gemini or Claude."""
+    """Parse a RawJob into structured JD JSON via Gemini or fallback."""
     prompt = JD_PARSE_PROMPT.format(
         platform=raw_job.source_platform,
         url=raw_job.source_url,
@@ -49,44 +49,22 @@ async def parse_jd(raw_job: RawJob) -> dict:
     )
 
     # ─── Option 1: Google Gemini (Free tier) ─────────────────────────
-    if settings.gemini_api_key:
-        print("[JD Parser] Using Gemini API for parsing...")
+    if settings.gemini_api_key and len(settings.gemini_api_key) > 10:
         try:
             import google.generativeai as genai
-            genai.configure(api_key=settings.gemini_api_key)
-            model = genai.GenerativeModel("gemini-1.5-flash")
-            response = model.generate_content(
-                prompt,
-                generation_config={"response_mime_type": "application/json"}
-            )
-            response_text = response.text.strip()
-            return json.loads(response_text)
+            from utils.gemini_utils import select_working_gemini_model, parse_json_from_llm
+
+            chosen = select_working_gemini_model()
+            if chosen:
+                model = genai.GenerativeModel(chosen)
+                response = model.generate_content(
+                    prompt,
+                    generation_config={"response_mime_type": "application/json"}
+                )
+                return parse_json_from_llm(response.text)
         except Exception as e:
-            print(f"[JD Parser] Gemini API error: {e} — trying Claude or fallback")
+            print(f"[JD Parser] Gemini API error: {e} — falling back to mock")
 
-    # ─── Option 2: Anthropic Claude (Paid) ───────────────────────────
-    if settings.anthropic_api_key:
-        print("[JD Parser] Using Claude API for parsing...")
-        try:
-            import anthropic
-            client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
-            message = client.messages.create(
-                model="claude-sonnet-4-5",
-                max_tokens=1500,
-                messages=[{"role": "user", "content": prompt}],
-            )
-            response_text = message.content[0].text.strip()
-
-            if "```json" in response_text:
-                response_text = response_text.split("```json")[1].split("```")[0].strip()
-            elif "```" in response_text:
-                response_text = response_text.split("```")[1].split("```")[0].strip()
-
-            return json.loads(response_text)
-        except Exception as e:
-            print(f"[JD Parser] Claude error: {e} — falling back to mock")
-
-    print("[JD Parser] No API keys configured or errors occurred — using mock response")
     return _mock_jd_from_raw(raw_job)
 
 

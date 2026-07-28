@@ -9,6 +9,7 @@ interface Props {
 }
 
 const LEVEL_OPTIONS = [
+  { value: "all", label: "Tất cả các trình độ (All Levels)" },
   { value: "intern", label: "Intern / Thực tập sinh" },
   { value: "fresher", label: "Fresher / Mới ra trường" },
   { value: "junior", label: "Junior / Cấp trung sơ cấp" },
@@ -21,7 +22,7 @@ export default function CvUploadForm({ onSubmit, isLoading }: Props) {
   const [dragActive, setDragActive] = useState(false);
   const [cvFile, setCvFile] = useState<File | null>(null);
   const [jobQuery, setJobQuery] = useState("");
-  const [level, setLevel] = useState<Level>("junior");
+  const [level, setLevel] = useState<Level>("all");
   const [title, setTitle] = useState("");
   const [error, setError] = useState<string | null>(null);
 

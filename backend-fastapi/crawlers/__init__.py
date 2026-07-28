@@ -8,6 +8,7 @@ from .topcv import TopCVCrawler
 from .itviec import ITviecCrawler
 from .careerviet import CareerVietCrawler
 from .vietnamworks import VietnamWorksCrawler
+from .public_apis import ArbeitnowCrawler, JobicyCrawler, RemoteOKCrawler, RemotiveCrawler
 from .linkedin import LinkedInCrawler
 from .facebook import FacebookCrawler
 from .zalo import ZaloCrawler
@@ -21,6 +22,10 @@ ALL_ADAPTERS: list[type[BaseCrawler]] = [
     ITviecCrawler,
     CareerVietCrawler,
     VietnamWorksCrawler,
+    RemotiveCrawler,
+    JobicyCrawler,
+    ArbeitnowCrawler,
+    RemoteOKCrawler,
     LinkedInCrawler,
     FacebookCrawler,
     ZaloCrawler,

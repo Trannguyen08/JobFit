@@ -1,6 +1,6 @@
 """
-CV Parser — extracts text from PDF and structures it via Claude API.
-Falls back to mock response if ANTHROPIC_API_KEY is not set.
+CV Parser — extracts text from PDF and structures it via Google Gemini.
+Falls back to mock response if `GEMINI_API_KEY` is not set or parsing fails.
 """
 import io
 import json
@@ -78,58 +78,38 @@ async def extract_text_from_pdf(pdf_bytes: bytes) -> str:
 
 
 async def parse_cv_with_llm(raw_text: str) -> dict:
-    """Send CV text to Gemini or Claude and get structured JSON back."""
+    """Send CV text to Gemini and get structured JSON back."""
     # ─── Option 1: Google Gemini (Free tier) ─────────────────────────
     if settings.gemini_api_key:
         print("[CV Parser] Using Gemini API for parsing...")
         try:
             import google.generativeai as genai
             genai.configure(api_key=settings.gemini_api_key)
-            model = genai.GenerativeModel("gemini-1.5-flash")
-            
+            # Try to choose a Gemini model that actually works with this key
+            from utils.gemini_utils import select_working_gemini_model, parse_json_from_llm
+            chosen = select_working_gemini_model()
+            if chosen is None:
+                print("[CV Parser] No working Gemini model found — falling back")
+                raise RuntimeError("no working gemini model")
+
+            model = genai.GenerativeModel(chosen)
+            print(f"[CV Parser] Using Gemini model: {chosen}")
+
             # Request JSON structured output from Gemini
             response = model.generate_content(
                 CV_PARSE_PROMPT + raw_text[:8000],
-                generation_config={"response_mime_type": "application/json"}
+                generation_config={"response_mime_type": "application/json"},
             )
-            response_text = response.text.strip()
-            return json.loads(response_text)
+            return parse_json_from_llm(response.text)
         except Exception as e:
-            print(f"[CV Parser] Gemini API error: {e} — trying Claude or fallback")
-
-    # ─── Option 2: Anthropic Claude (Paid) ───────────────────────────
-    if settings.anthropic_api_key:
-        print("[CV Parser] Using Claude API for parsing...")
-        try:
-            import anthropic
-            client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
-            message = client.messages.create(
-                model="claude-sonnet-4-5",
-                max_tokens=2048,
-                messages=[
-                    {
-                        "role": "user",
-                        "content": CV_PARSE_PROMPT + raw_text[:8000],
-                    }
-                ],
-            )
-            response_text = message.content[0].text.strip()
-
-            if "```json" in response_text:
-                response_text = response_text.split("```json")[1].split("```")[0].strip()
-            elif "```" in response_text:
-                response_text = response_text.split("```")[1].split("```")[0].strip()
-
-            return json.loads(response_text)
-        except Exception as e:
-            print(f"[CV Parser] Claude API error: {e} — falling back to mock")
+            print(f"[CV Parser] Gemini API error or no model available: {e} — falling back to mock")
 
     print("[CV Parser] No API keys configured or errors occurred — using mock response")
     return _mock_cv_profile(raw_text)
 
 
 async def parse_cv_from_bytes(pdf_bytes: bytes, filename: str = "") -> dict:
-    """Full pipeline: PDF bytes → text extraction → Claude structuring."""
+    """Full pipeline: PDF bytes → text extraction → Gemini structuring."""
     raw_text = await extract_text_from_pdf(pdf_bytes)
 
     if not raw_text.strip():
@@ -178,5 +158,5 @@ def _mock_cv_profile(raw_text: str) -> dict:
         "languages": ["Tiếng Việt", "Tiếng Anh (B2)"],
         "level_estimate": "junior",
         "_mock": True,
-        "_note": "This is mock data. Set ANTHROPIC_API_KEY in .env for real parsing.",
+        "_note": "This is mock data. Set GEMINI_API_KEY in .env for real parsing.",
     }

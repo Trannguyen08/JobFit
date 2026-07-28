@@ -49,6 +49,10 @@ class JobSource(models.Model):
         ("itviec", "ITviec"),
         ("careerviet", "CareerViet"),
         ("vietnamworks", "VietnamWorks"),
+        ("remotive", "Remotive"),
+        ("jobicy", "Jobicy"),
+        ("arbeitnow", "Arbeitnow"),
+        ("remoteok", "RemoteOK"),
         ("linkedin", "LinkedIn (schema-only)"),
         ("facebook", "Facebook (disabled)"),
         ("zalo", "Zalo (disabled)"),
@@ -72,6 +76,7 @@ class JobSource(models.Model):
 
 class Session(models.Model):
     LEVEL_CHOICES = [
+        ("all", "Tất cả cấp độ"),
         ("intern", "Intern"),
         ("fresher", "Fresher"),
         ("junior", "Junior"),

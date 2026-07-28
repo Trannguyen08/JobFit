@@ -4,7 +4,7 @@ from pydantic import BaseModel
 from typing import Optional
 
 from config import get_settings
-from tasks.celery_tasks import process_session_task
+from tasks.celery_tasks import process_session_task, _save_task_id
 
 settings = get_settings()
 router = APIRouter()
@@ -47,6 +47,7 @@ async def process_session(
         },
         queue="crawl",
     )
+    _save_task_id(payload.session_id, task.id)
     return {"session_id": payload.session_id, "task_id": task.id, "status": "queued"}
 
 

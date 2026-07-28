@@ -1,6 +1,6 @@
 // API types matching Django + FastAPI schemas
 
-export type Level = "intern" | "fresher" | "junior" | "middle" | "senior" | "tech_lead";
+export type Level = "all" | "intern" | "fresher" | "junior" | "middle" | "senior" | "tech_lead";
 
 export type SessionStatus = "pending" | "processing" | "completed" | "failed";
 
@@ -50,6 +50,7 @@ export interface CvProfile {
 export interface CrawlLog {
   id: string;
   source_name: string;
+  source_adapter?: string;
   status: "running" | "success" | "failed" | "skipped";
   jobs_found: number;
   error_message: string;
@@ -64,6 +65,18 @@ export interface JobMatch {
   cv_feedback: string;
   ranked_position: number | null;
   created_at: string;
+  // Extended AI feedback fields
+  matching_skills?: string[];
+  missing_skills?: string[];
+  strengths?: string[];
+  application_advice?: string;
+  score_breakdown?: {
+    skills_match?: number;
+    experience_match?: number;
+    education_match?: number;
+    level_match?: number;
+    [key: string]: number | undefined;
+  };
 }
 
 export interface ParsedJD {
@@ -92,6 +105,8 @@ export interface JobPosting {
   posted_at: string | null;
   match: JobMatch | null;
   created_at: string;
+  // cv_profile may be injected from parent session
+  cv_profile?: CvProfile;
 }
 
 export interface Session {
@@ -107,6 +122,24 @@ export interface Session {
   cv_profile?: CvProfile;
   crawl_logs?: CrawlLog[];
   job_count?: number;
+  pipeline_status?: {
+    task_id?: string;
+    status?: string;
+    info?: {
+      step?: string;
+      session_id?: string;
+      step_index?: number;
+      total_steps?: number;
+      progress_percent?: number;
+      message?: string;
+      current_source?: string;
+      sources?: string[];
+      jobs_seen?: number;
+      jobs_processed?: number;
+      [key: string]: unknown;
+    } | string | null;
+    current_step?: string;
+  };
 }
 
 export interface JobSource {

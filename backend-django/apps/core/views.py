@@ -2,10 +2,11 @@ import os
 import uuid
 import httpx
 from django.conf import settings
+from django.utils import timezone
 from rest_framework import viewsets, status, permissions
 from rest_framework.decorators import action
 from rest_framework.response import Response
-from rest_framework.parsers import MultiPartParser, FormParser
+from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 
 from .models import Session, JobSource, JobPosting, CvProfile, JobMatch, CrawlLog
 from .serializers import (
@@ -17,7 +18,8 @@ from .serializers import (
 class SessionViewSet(viewsets.ModelViewSet):
     """CRUD for analysis sessions. POST creates session + triggers AI pipeline."""
     permission_classes = [permissions.IsAuthenticated]
-    parser_classes = [MultiPartParser, FormParser]
+    # Accept multipart (CV upload), form data and internal JSON callbacks
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
     pagination_class = None
 
     def get_queryset(self):
@@ -33,7 +35,7 @@ class SessionViewSet(viewsets.ModelViewSet):
     def get_permissions(self):
         # Internal Celery callbacks don't have a user JWT — bypass auth,
         # security is enforced by X-Internal-Secret header instead.
-        if self.action in ["update_status", "store_cv", "store_job"]:
+        if self.action in ["update_status", "store_cv", "store_job", "store_crawl_log"]:
             return [permissions.AllowAny()]
         return super().get_permissions()
 
@@ -123,13 +125,48 @@ class SessionViewSet(viewsets.ModelViewSet):
     def status_detail(self, request, pk=None):
         """Return session status + per-source crawl logs."""
         session = self.get_object()
-        logs = CrawlLog.objects.filter(session=session).select_related("source")
-        return Response({
-            "session_id": str(session.id),
-            "status": session.status,
-            "total_jobs_found": session.total_jobs_found,
-            "crawl_logs": CrawlLogSerializer(logs, many=True).data,
-        })
+        logs_qs = CrawlLog.objects.filter(session=session).select_related("source").order_by("-run_at")
+        latest_logs = []
+        seen_sources = set()
+        for log in logs_qs:
+            source_key = log.source_id or str(log.id)
+            if source_key in seen_sources:
+                continue
+            seen_sources.add(source_key)
+            latest_logs.append(log)
+        # Base response uses the Session serializer so frontend fields remain consistent
+        response_data = SessionSerializer(session).data
+        # Normalize to one latest log per source so progress percentages stay stable.
+        response_data["crawl_logs"] = CrawlLogSerializer(latest_logs, many=True).data
+        response_data["session_id"] = str(session.id)
+
+        # Attempt to enrich response with pipeline / Celery task status
+        try:
+            fastapi_url = settings.FASTAPI_BASE_URL
+            # Internal FastAPI endpoint exposes task status for session
+            r = httpx.get(
+                f"{fastapi_url}/session/{session.id}/status",
+                headers={"X-Internal-Secret": settings.INTERNAL_API_SECRET},
+                timeout=3.0,
+            )
+            if r.status_code == 200:
+                j = r.json()
+                # Normalize info into a readable pipeline_status field
+                pipeline = {
+                    "task_id": j.get("task_id"),
+                    "status": j.get("status"),
+                    "info": j.get("info"),
+                }
+                # If task info contains a 'step' meta, expose as current_step
+                info = j.get("info")
+                if isinstance(info, dict) and "step" in info:
+                    pipeline["current_step"] = info.get("step")
+                response_data["pipeline_status"] = pipeline
+        except Exception as e:
+            # Do not fail the request if FastAPI is down — include a minimal note
+            response_data["pipeline_status_error"] = str(e)
+
+        return Response(response_data)
 
     @action(detail=True, methods=["patch", "post"], url_path="update")
     def update_status(self, request, pk=None):
@@ -146,6 +183,35 @@ class SessionViewSet(viewsets.ModelViewSet):
         if total_jobs is not None:
             session.total_jobs_found = total_jobs
         session.save()
+        return Response({"ok": True})
+
+    @action(detail=True, methods=["post"], url_path="crawl-log")
+    def store_crawl_log(self, request, pk=None):
+        """Internal: store crawler status for one source."""
+        secret = request.headers.get("X-Internal-Secret")
+        if secret != settings.INTERNAL_API_SECRET:
+            return Response(status=status.HTTP_403_FORBIDDEN)
+
+        session = self._get_session_internal(pk)
+        adapter_type = (request.data.get("source_platform") or "").lower()
+        source = JobSource.objects.filter(adapter_type=adapter_type).first()
+        if source is None:
+            source = JobSource.objects.filter(name__iexact=adapter_type).first()
+
+        log_status = request.data.get("status") or "running"
+        jobs_found = request.data.get("jobs_found") or 0
+        error_message = request.data.get("error_message") or ""
+
+        CrawlLog.objects.update_or_create(
+            session=session,
+            source=source,
+            defaults={
+                "status": log_status,
+                "jobs_found": jobs_found,
+                "error_message": error_message,
+                "run_at": timezone.now(),
+            },
+        )
         return Response({"ok": True})
 
 

@@ -49,6 +49,56 @@ def _notify_django(callback_url: str, data: dict):
         print(f"[Tasks] Django callback failed: {e}")
 
 
+def _django_base_url() -> str:
+    return settings.django_backend_url
+
+
+def _store_crawl_log(session_id: str, adapter_type: str, status: str, jobs_found: int = 0, error_message: str = ""):
+    """Persist per-source crawler status to Django."""
+    try:
+        httpx.post(
+            f"{_django_base_url()}/api/sessions/{session_id}/crawl-log/",
+            json={
+                "source_platform": adapter_type,
+                "status": status,
+                "jobs_found": jobs_found,
+                "error_message": error_message,
+            },
+            headers={"X-Internal-Secret": settings.internal_api_secret},
+            timeout=5.0,
+        )
+    except Exception as e:
+        print(f"[Tasks] Store crawl log failed for {adapter_type}: {e}")
+
+
+def _progress_meta(
+    step: str,
+    session_id: str,
+    step_index: int,
+    total_steps: int,
+    message: str = "",
+    **extra,
+) -> dict:
+    """Build consistent Celery progress metadata for the polling UI."""
+    progress_percent = round((step_index / total_steps) * 100) if total_steps else 0
+    return {
+        "step": step,
+        "session_id": session_id,
+        "step_index": step_index,
+        "total_steps": total_steps,
+        "progress_percent": min(100, max(0, progress_percent)),
+        "message": message or step,
+        **extra,
+    }
+
+
+def _set_progress(self, session_id: str, step: str, step_index: int, total_steps: int, message: str = "", **extra):
+    self.update_state(
+        state="PROGRESS",
+        meta=_progress_meta(step, session_id, step_index, total_steps, message, **extra),
+    )
+
+
 @celery_app.task(bind=True, name="tasks.celery_tasks.process_session_task", queue="crawl")
 def process_session_task(
     self,
@@ -70,47 +120,97 @@ def process_session_task(
     _save_task_id(session_id, self.request.id)
     _notify_django(callback_url, {"status": "processing"})
 
-    self.update_state(state="PROGRESS", meta={"step": "parsing_cv", "session_id": session_id})
-
-    # Step 1: Parse CV
-    cv_result = _parse_cv_sync(cv_file_path)
-
-    self.update_state(state="PROGRESS", meta={"step": "crawling", "session_id": session_id})
-
-    # Step 2: Get enabled sources from Django (or use defaults)
     enabled_sources = _get_enabled_sources()
+    total_steps = max(5, len(enabled_sources) + 4)
+    step_index = 1
 
-    # Step 3: Crawl all sources + process each job
-    all_results = []
-    for source_adapter in enabled_sources:
-        try:
-            self.update_state(
-                state="PROGRESS",
-                meta={"step": f"crawling_{source_adapter}", "session_id": session_id},
-            )
-            raw_jobs = _crawl_source_sync(source_adapter, job_query, level)
-            for raw_job in raw_jobs:
-                try:
-                    jd_parsed = _parse_jd_sync(raw_job)
-                    match_result = _match_sync(cv_result, jd_parsed)
-                    all_results.append({
-                        "source_platform": source_adapter,
-                        "raw_job": raw_job,
-                        "jd_parsed": jd_parsed,
-                        "match": match_result,
-                    })
-                except Exception as e:
-                    print(f"[Tasks] Error processing job from {source_adapter}: {e}")
-        except Exception as e:
-            print(f"[Tasks] Error crawling {source_adapter}: {e}")
+    try:
+        _set_progress(self, session_id, "parsing_cv", step_index, total_steps, "Đang đọc và phân tích CV")
 
-    # Step 4: Store results in Django DB via API
-    total_jobs = _store_results(session_id, cv_result, all_results, callback_url)
+        # Step 1: Parse CV
+        cv_result = _parse_cv_sync(cv_file_path)
 
-    # Step 5: Final status update
-    _notify_django(callback_url, {"status": "completed", "total_jobs_found": total_jobs})
+        step_index += 1
+        _set_progress(
+            self,
+            session_id,
+            "crawling",
+            step_index,
+            total_steps,
+            "Đang thu thập tin tuyển dụng",
+            sources=enabled_sources,
+        )
 
-    return {"status": "completed", "session_id": session_id, "total_jobs": total_jobs}
+        # Step 2: Crawl all sources + process each job
+        all_results = []
+        for source_adapter in enabled_sources:
+            step_index += 1
+            try:
+                _store_crawl_log(session_id, source_adapter, "running")
+                _set_progress(
+                    self,
+                    session_id,
+                    f"crawling_{source_adapter}",
+                    step_index,
+                    total_steps,
+                    f"Đang crawl {source_adapter}",
+                    current_source=source_adapter,
+                )
+                raw_jobs = _crawl_source_sync(source_adapter, job_query, level)
+                _store_crawl_log(session_id, source_adapter, "success", len(raw_jobs))
+                for idx, raw_job in enumerate(raw_jobs, start=1):
+                    try:
+                        _set_progress(
+                            self,
+                            session_id,
+                            "parsing_matching_jobs",
+                            step_index,
+                            total_steps,
+                            f"Đang phân tích job {idx}/{len(raw_jobs)} từ {source_adapter}",
+                            current_source=source_adapter,
+                            jobs_seen=len(raw_jobs),
+                            jobs_processed=len(all_results),
+                        )
+                        jd_parsed = _parse_jd_sync(raw_job)
+                        match_result = _match_sync(cv_result, jd_parsed)
+                        all_results.append({
+                            "source_platform": source_adapter,
+                            "raw_job": raw_job,
+                            "jd_parsed": jd_parsed,
+                            "match": match_result,
+                        })
+                    except Exception as e:
+                        print(f"[Tasks] Error processing job from {source_adapter}: {e}")
+            except Exception as e:
+                _store_crawl_log(session_id, source_adapter, "failed", 0, str(e))
+                print(f"[Tasks] Error crawling {source_adapter}: {e}")
+
+        step_index = total_steps - 1
+        _set_progress(
+            self,
+            session_id,
+            "storing_results",
+            step_index,
+            total_steps,
+            "Đang lưu và xếp hạng kết quả",
+            jobs_processed=len(all_results),
+        )
+        total_jobs = _store_results(session_id, cv_result, all_results, callback_url)
+
+        _set_progress(self, session_id, "completed", total_steps, total_steps, "Hoàn tất phân tích")
+        _notify_django(callback_url, {"status": "completed", "total_jobs_found": total_jobs})
+
+        return {
+            "status": "completed",
+            "session_id": session_id,
+            "total_jobs": total_jobs,
+            "step": "completed",
+            "progress_percent": 100,
+        }
+    except Exception as e:
+        _set_progress(self, session_id, "failed", total_steps, total_steps, f"Lỗi pipeline: {e}")
+        _notify_django(callback_url, {"status": "failed"})
+        raise
 
 
 def _resolve_cv_path(cv_file_path: str) -> str:
@@ -151,7 +251,7 @@ def _parse_cv_sync(cv_file_path: str) -> dict:
 def _get_enabled_sources() -> list[str]:
     """Fetch enabled adapter types from Django API."""
     try:
-        django_url = settings.fastapi_base_url.replace("8001", "8000") if "8001" in settings.fastapi_base_url else "http://django-backend:8000"
+        django_url = settings.django_backend_url
         resp = httpx.get(
             f"{django_url}/api/job-sources/",
             headers={"X-Internal-Secret": settings.internal_api_secret},
@@ -160,9 +260,9 @@ def _get_enabled_sources() -> list[str]:
         sources = resp.json()
         if isinstance(sources, list):
             return [s["adapter_type"] for s in sources if s.get("enabled")]
-        return ["topcv", "itviec", "careerviet", "vietnamworks"]
+        return ["topcv", "itviec", "careerviet", "vietnamworks", "remotive", "jobicy", "arbeitnow", "remoteok"]
     except Exception:
-        return ["topcv", "itviec", "careerviet", "vietnamworks"]
+        return ["topcv", "itviec", "careerviet", "vietnamworks", "remotive", "jobicy", "arbeitnow", "remoteok"]
 
 
 def _crawl_source_sync(adapter_type: str, keyword: str, level: str) -> list:
@@ -173,6 +273,11 @@ def _crawl_source_sync(adapter_type: str, keyword: str, level: str) -> list:
         return []
     crawler = crawlers[0]
     raw_jobs = _run_async(crawler.fetch_jobs(keyword, level))
+    # Log how many jobs this adapter returned for easier debugging
+    try:
+        print(f"[Tasks] Crawler '{adapter_type}' returned {len(raw_jobs)} raw jobs")
+    except Exception:
+        pass
     return [
         {
             "source_platform": rj.source_platform,
@@ -214,22 +319,23 @@ def _store_results(session_id: str, cv_result: dict, all_results: list, callback
     Persist results to Django DB via internal API call.
     Returns total jobs stored.
     """
-    django_base = "http://django-backend:8000"
+    django_base = _django_base_url()
     try:
         # Store CV profile
-        httpx.post(
+        r = httpx.post(
             f"{django_base}/api/sessions/{session_id}/store-cv/",
             json={"parsed_json": cv_result, "raw_text": ""},
             headers={"X-Internal-Secret": settings.internal_api_secret},
             timeout=10.0,
         )
+        print(f"[Tasks] store-cv -> {r.status_code} {r.text}")
     except Exception as e:
         print(f"[Tasks] Store CV error: {e}")
 
     stored = 0
     for i, result in enumerate(sorted(all_results, key=lambda x: -x["match"]["final_score"])):
         try:
-            httpx.post(
+            r = httpx.post(
                 f"{django_base}/api/sessions/{session_id}/store-job/",
                 json={
                     "source_platform": result["source_platform"],
@@ -241,7 +347,10 @@ def _store_results(session_id: str, cv_result: dict, all_results: list, callback
                 headers={"X-Internal-Secret": settings.internal_api_secret},
                 timeout=10.0,
             )
-            stored += 1
+            if r.status_code == 200:
+                stored += 1
+            else:
+                print(f"[Tasks] store-job -> {r.status_code} {r.text} for source {result.get('source_platform')}")
         except Exception as e:
             print(f"[Tasks] Store job error: {e}")
 

@@ -28,6 +28,30 @@ JOB_SOURCES = [
         "adapter_type": "vietnamworks",
     },
     {
+        "name": "Remotive",
+        "base_url": "https://remotive.com",
+        "enabled": True,
+        "adapter_type": "remotive",
+    },
+    {
+        "name": "Jobicy",
+        "base_url": "https://jobicy.com",
+        "enabled": True,
+        "adapter_type": "jobicy",
+    },
+    {
+        "name": "Arbeitnow",
+        "base_url": "https://www.arbeitnow.com",
+        "enabled": True,
+        "adapter_type": "arbeitnow",
+    },
+    {
+        "name": "RemoteOK",
+        "base_url": "https://remoteok.com",
+        "enabled": True,
+        "adapter_type": "remoteok",
+    },
+    {
         # Schema-only — UI shows LinkedIn jobs placeholder, no crawling
         "name": "LinkedIn",
         "base_url": "https://www.linkedin.com/jobs",

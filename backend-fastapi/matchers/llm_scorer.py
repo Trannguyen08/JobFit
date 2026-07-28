@@ -1,6 +1,6 @@
 """
 LLM-based deep scorer and CV feedback generator.
-Uses Claude to:
+Uses Gemini to:
 1. Compute a detailed match score (0-100) between CV and JD
 2. Generate specific CV improvement suggestions for this JD
 Falls back to score calculation from embedding if no API key.
@@ -41,7 +41,7 @@ async def score_and_feedback(
     embedding_score: float,
 ) -> dict:
     """
-    Deep scoring and feedback generation using Gemini or Claude.
+    Deep scoring and feedback generation using Gemini.
     Falls back to embedding score if no API key.
     """
     prompt = SCORING_PROMPT.format(
@@ -55,41 +55,21 @@ async def score_and_feedback(
         try:
             import google.generativeai as genai
             genai.configure(api_key=settings.gemini_api_key)
-            model = genai.GenerativeModel("gemini-1.5-flash")
+            from utils.gemini_utils import select_working_gemini_model, parse_json_from_llm
+            chosen = select_working_gemini_model()
+            if chosen is None:
+                print("[LLM Scorer] No working Gemini model found — falling back")
+                raise RuntimeError("no working gemini model")
+            model = genai.GenerativeModel(chosen)
             response = model.generate_content(
                 prompt,
                 generation_config={"response_mime_type": "application/json"}
             )
-            response_text = response.text.strip()
-            result = json.loads(response_text)
+            result = parse_json_from_llm(response.text)
             result["embedding_score"] = round(embedding_score * 100, 1)
             return result
         except Exception as e:
-            print(f"[LLM Scorer] Gemini API error: {e} — trying Claude or fallback")
-
-    # ─── Option 2: Anthropic Claude (Paid) ───────────────────────────
-    if settings.anthropic_api_key:
-        print("[LLM Scorer] Using Claude API for matching & feedback...")
-        try:
-            import anthropic
-            client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
-            message = client.messages.create(
-                model="claude-sonnet-4-5",
-                max_tokens=2000,
-                messages=[{"role": "user", "content": prompt}],
-            )
-            response_text = message.content[0].text.strip()
-
-            if "```json" in response_text:
-                response_text = response_text.split("```json")[1].split("```")[0].strip()
-            elif "```" in response_text:
-                response_text = response_text.split("```")[1].split("```")[0].strip()
-
-            result = json.loads(response_text)
-            result["embedding_score"] = round(embedding_score * 100, 1)
-            return result
-        except Exception as e:
-            print(f"[LLM Scorer] Claude error: {e} — using mock")
+            print(f"[LLM Scorer] Gemini API error: {e} — falling back to mock")
 
     print("[LLM Scorer] No API keys configured or errors occurred — using mock fallback")
     return _mock_score_and_feedback(cv_profile, jd_parsed, embedding_score)

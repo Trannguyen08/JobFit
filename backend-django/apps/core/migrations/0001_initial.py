@@ -54,7 +54,7 @@ class Migration(migrations.Migration):
                 ('name', models.CharField(max_length=100)),
                 ('base_url', models.URLField()),
                 ('enabled', models.BooleanField(default=True)),
-                ('adapter_type', models.CharField(choices=[('topcv', 'TopCV'), ('itviec', 'ITviec'), ('careerviet', 'CareerViet'), ('vietnamworks', 'VietnamWorks'), ('linkedin', 'LinkedIn (schema-only)'), ('facebook', 'Facebook (disabled)'), ('zalo', 'Zalo (disabled)'), ('telegram', 'Telegram (disabled)')], max_length=50)),
+                ('adapter_type', models.CharField(choices=[('topcv', 'TopCV'), ('itviec', 'ITviec'), ('careerviet', 'CareerViet'), ('vietnamworks', 'VietnamWorks'), ('remotive', 'Remotive'), ('jobicy', 'Jobicy'), ('arbeitnow', 'Arbeitnow'), ('remoteok', 'RemoteOK'), ('linkedin', 'LinkedIn (schema-only)'), ('facebook', 'Facebook (disabled)'), ('zalo', 'Zalo (disabled)'), ('telegram', 'Telegram (disabled)')], max_length=50)),
                 ('created_at', models.DateTimeField(auto_now_add=True)),
             ],
             options={

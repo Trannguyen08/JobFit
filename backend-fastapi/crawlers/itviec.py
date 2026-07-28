@@ -11,13 +11,19 @@ import httpx
 from bs4 import BeautifulSoup
 
 from .base import BaseCrawler, RawJob
+from config import get_settings
+
+settings = get_settings()
 
 
 class ITviecCrawler(BaseCrawler):
     ENABLED = True
     PLATFORM = "itviec"
 
-    BASE_URL = "https://itviec.com"
+    @property
+    def BASE_URL(self) -> str:
+        return settings.itviec_base_url
+
     HEADERS = {
         "User-Agent": "JobFit-Bot/1.0 (internal tool; contact: admin@jobfit.internal)",
         "Accept": "text/html,application/xhtml+xml",
@@ -48,7 +54,7 @@ class ITviecCrawler(BaseCrawler):
         return jobs[: self.max_jobs]
 
     def _parse_listing(self, html: str) -> List[RawJob]:
-        soup = BeautifulSoup(html, "lxml")
+        soup = BeautifulSoup(html, "html.parser")
         results = []
 
         # ITviec uses .job_content or similar job card classes
